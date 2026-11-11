@@ -255,8 +255,41 @@ final class GitHub_Source implements Storage_Source_Interface {
 			return new WP_Error( 'forwp_drive_github_not_ready', __( 'GitHub is not configured.', '4wp-drive' ) );
 		}
 
-		$cfg     = GitHub_Settings::get_public();
-		$client  = new GitHub_Client();
+		$cfg    = GitHub_Settings::get_public();
+		$client = new GitHub_Client();
+
+		// Nothing pushed since the last clean scan: reuse it (one request instead of a walk of the whole repo).
+		$scan_key = 'forwp_drive_gh_scan_' . md5( implode( '|', array( $cfg['owner'], $cfg['repo'], $cfg['branch'], $cfg['incoming'], $cfg['published'], $cfg['failed'] ) ) );
+		$head     = $client->head_sha();
+		$last     = get_transient( $scan_key );
+		if ( ! is_wp_error( $head ) && is_array( $last ) && ( $last['sha'] ?? '' ) === $head && is_array( $last['items'] ?? null ) ) {
+			return $last['items'];
+		}
+
+		$failures = GitHub_Client::failures();
+		$results  = $this->scan_incoming_walk( $client, $cfg );
+		if ( ! is_wp_error( $results ) && ! is_wp_error( $head ) && GitHub_Client::failures() === $failures ) {
+			set_transient(
+				$scan_key,
+				array(
+					'sha'   => $head,
+					'items' => $results,
+				),
+				DAY_IN_SECONDS
+			);
+		}
+
+		return $results;
+	}
+
+	/**
+	 * Full walk of the incoming tree.
+	 *
+	 * @param GitHub_Client        $client API client.
+	 * @param array<string, mixed> $cfg    Public settings.
+	 * @return array<int, array<string, mixed>>|WP_Error
+	 */
+	private function scan_incoming_walk( GitHub_Client $client, array $cfg ) {
 		$parser  = new Template_Parser();
 		$entries = $client->list_path( $cfg['incoming'] );
 		if ( is_wp_error( $entries ) ) {

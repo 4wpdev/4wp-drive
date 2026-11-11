@@ -19,6 +19,42 @@ final class GitHub_Client {
 
 	private const API = 'https://api.github.com';
 
+	/** GET responses kept with their ETag: a 304 answer does not count against the rate limit. */
+	private const ETAG_PREFIX = 'forwp_drive_gh_';
+	private const ETAG_TTL    = WEEK_IN_SECONDS;
+	private const ETAG_MAX    = 262144;
+
+	/**
+	 * Failed requests in this PHP run (a scan result is cached only when nothing failed).
+	 *
+	 * @var int
+	 */
+	private static $failures = 0;
+
+	/**
+	 * Count of failed requests so far in this run.
+	 */
+	public static function failures(): int {
+		return self::$failures;
+	}
+
+	/**
+	 * Head commit sha of the configured branch.
+	 *
+	 * @return string|WP_Error
+	 */
+	public function head_sha() {
+		$cfg = GitHub_Settings::get_public();
+		$res = $this->request( 'GET', '/repos/' . rawurlencode( $cfg['owner'] ) . '/' . rawurlencode( $cfg['repo'] ) . '/commits/' . rawurlencode( $cfg['branch'] ) );
+		if ( is_wp_error( $res ) ) {
+			return $res;
+		}
+
+		$sha = (string) ( $res['sha'] ?? '' );
+
+		return '' !== $sha ? $sha : new WP_Error( 'forwp_drive_github_head', __( 'Could not read the branch head.', '4wp-drive' ) );
+	}
+
 	/**
 	 * @return array<int, array<string, mixed>>|WP_Error
 	 */
@@ -215,16 +251,43 @@ final class GitHub_Client {
 			$args['body']                    = wp_json_encode( $body );
 		}
 
+		$is_get    = 'GET' === $method;
+		$cache_key = self::ETAG_PREFIX . md5( $url . '|' . substr( md5( $token ), 0, 8 ) );
+		$cached    = $is_get ? get_transient( $cache_key ) : false;
+		if ( is_array( $cached ) && ! empty( $cached['etag'] ) ) {
+			$args['headers']['If-None-Match'] = (string) $cached['etag'];
+		}
+
 		$response = wp_remote_request( $url, $args );
 		if ( is_wp_error( $response ) ) {
+			++self::$failures;
 			return $response;
 		}
 
-		$code = wp_remote_retrieve_response_code( $response );
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		if ( 304 === $code && is_array( $cached ) && is_array( $cached['data'] ?? null ) ) {
+			return $cached['data'];
+		}
+
 		$raw  = wp_remote_retrieve_body( $response );
 		$data = json_decode( $raw, true );
 
+		if ( $is_get && $code >= 200 && $code < 300 && is_array( $data ) ) {
+			$etag = (string) wp_remote_retrieve_header( $response, 'etag' );
+			if ( '' !== $etag && strlen( $raw ) <= self::ETAG_MAX ) {
+				set_transient(
+					$cache_key,
+					array(
+						'etag' => $etag,
+						'data' => $data,
+					),
+					self::ETAG_TTL
+				);
+			}
+		}
+
 		if ( $code < 200 || $code >= 300 ) {
+			++self::$failures;
 			$message = is_array( $data ) && isset( $data['message'] )
 				? (string) $data['message']
 				: __( 'GitHub API error.', '4wp-drive' );
