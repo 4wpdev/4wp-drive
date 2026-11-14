@@ -20,8 +20,11 @@ defined( 'ABSPATH' ) || exit;
  *
  *     $package = apply_filters( 'forwp_drive_package', null, $post_id, $fresh );   // array|WP_Error|null
  *     $result  = apply_filters( 'forwp_drive_update_package', null, $post_id, $patch ); // true|WP_Error|null
- *     $files   = apply_filters( 'forwp_drive_package_files', null, $post_id );        // array<name, size>|WP_Error|null
- *     $text    = apply_filters( 'forwp_drive_package_file', null, $post_id, $name );  // string|WP_Error|null
+ *     $files   = apply_filters( 'forwp_drive_package_files', null, $post_id, $recursive ); // array<path, size>|WP_Error|null
+ *     $text    = apply_filters( 'forwp_drive_package_file', null, $post_id, $path );  // string|WP_Error|null
+ *
+ * Paths are relative to the package folder; subfolders are allowed ("module-1/lesson.md"), ".." is not.
+ * $recursive (default false) lists subfolders too, up to MAX_DEPTH.
  *
  * null means the post has no meta.json package (or Drive is not active).
  */
@@ -37,12 +40,17 @@ final class Package_Store {
 	private const CACHE_TTL = 60;
 
 	/**
+	 * Deepest subfolder level listed recursively (package root = 0).
+	 */
+	private const MAX_DEPTH = 3;
+
+	/**
 	 * Register hooks.
 	 */
 	public static function boot(): void {
 		add_filter( 'forwp_drive_package', array( self::class, 'filter_get' ), 10, 3 );
 		add_filter( 'forwp_drive_update_package', array( self::class, 'filter_update' ), 10, 3 );
-		add_filter( 'forwp_drive_package_files', array( self::class, 'filter_files' ), 10, 2 );
+		add_filter( 'forwp_drive_package_files', array( self::class, 'filter_files' ), 10, 3 );
 		add_filter( 'forwp_drive_package_file', array( self::class, 'filter_file' ), 10, 3 );
 		add_action( 'transition_post_status', array( self::class, 'on_status_change' ), 10, 3 );
 	}
@@ -62,12 +70,13 @@ final class Package_Store {
 	/**
 	 * Filter callback: files in the package folder.
 	 *
-	 * @param mixed $value   Value from earlier callbacks.
-	 * @param int   $post_id Post id.
-	 * @return array<string, int>|WP_Error|null File name => size in bytes.
+	 * @param mixed $value     Value from earlier callbacks.
+	 * @param int   $post_id   Post id.
+	 * @param bool  $recursive Include subfolders.
+	 * @return array<string, int>|WP_Error|null Relative path => size in bytes.
 	 */
-	public static function filter_files( $value, $post_id ) {
-		return null !== $value ? $value : self::files( (int) $post_id );
+	public static function filter_files( $value, $post_id, $recursive = false ) {
+		return null !== $value ? $value : self::files( (int) $post_id, (bool) $recursive );
 	}
 
 	/**
@@ -75,7 +84,7 @@ final class Package_Store {
 	 *
 	 * @param mixed  $value   Value from earlier callbacks.
 	 * @param int    $post_id Post id.
-	 * @param string $name    File name inside the package folder.
+	 * @param string $name    Path inside the package folder (subfolders allowed, no "..").
 	 * @return string|WP_Error|null
 	 */
 	public static function filter_file( $value, $post_id, $name ) {
@@ -83,40 +92,87 @@ final class Package_Store {
 			return $value;
 		}
 
-		$path = self::manifest_path( (int) $post_id );
-		$name = (string) $name;
-		if ( ! $path || '' === $name || basename( $name ) !== $name ) {
+		$path     = self::manifest_path( (int) $post_id );
+		$relative = self::relative_path( (string) $name );
+		if ( ! $path || '' === $relative ) {
 			return null;
 		}
 
-		return ( new GitHub_Client() )->get_file_contents( dirname( $path ) . '/' . $name );
+		return ( new GitHub_Client() )->get_file_contents( dirname( $path ) . '/' . $relative );
 	}
 
 	/**
-	 * Files in the package folder (name => size), so callers can tell missing and empty variants apart.
+	 * Normalise a path inside the package folder; '' when it is empty or leaves the folder.
 	 *
-	 * @param int $post_id Post id.
+	 * @param string $name Requested path.
+	 */
+	private static function relative_path( string $name ): string {
+		$segments = explode( '/', trim( str_replace( '\\', '/', $name ), '/' ) );
+		foreach ( $segments as $segment ) {
+			if ( '' === $segment || '.' === $segment || '..' === $segment ) {
+				return '';
+			}
+		}
+		return implode( '/', $segments );
+	}
+
+	/**
+	 * Files in the package folder (relative path => size), so callers can tell missing and empty variants apart.
+	 *
+	 * @param int  $post_id   Post id.
+	 * @param bool $recursive Include subfolders (up to MAX_DEPTH).
 	 * @return array<string, int>|WP_Error|null
 	 */
-	public static function files( int $post_id ) {
+	public static function files( int $post_id, bool $recursive = false ) {
 		$path = self::manifest_path( $post_id );
 		if ( ! $path ) {
 			return null;
 		}
 
-		$listing = ( new GitHub_Client() )->list_path( dirname( $path ) );
+		$files = array();
+		$error = self::collect_files( new GitHub_Client(), dirname( $path ), '', $recursive ? self::MAX_DEPTH : 0, $files );
+
+		return is_wp_error( $error ) ? $error : $files;
+	}
+
+	/**
+	 * Walk one folder of the package.
+	 *
+	 * @param GitHub_Client      $client Client.
+	 * @param string             $root   Package folder (repo path).
+	 * @param string             $prefix Relative folder ('' = root).
+	 * @param int                $depth  Subfolder levels left.
+	 * @param array<string, int> $files  Collected files (by reference).
+	 * @return true|WP_Error
+	 */
+	private static function collect_files( GitHub_Client $client, string $root, string $prefix, int $depth, array &$files ) {
+		$listing = $client->list_path( '' === $prefix ? $root : $root . '/' . $prefix );
 		if ( is_wp_error( $listing ) ) {
 			return $listing;
 		}
 
-		$files = array();
 		foreach ( $listing as $entry ) {
-			if ( is_array( $entry ) && 'file' === ( $entry['type'] ?? '' ) ) {
-				$files[ (string) $entry['name'] ] = (int) ( $entry['size'] ?? 0 );
+			if ( ! is_array( $entry ) ) {
+				continue;
+			}
+			$name = (string) ( $entry['name'] ?? '' );
+			if ( '' === $name || '.' === $name[0] ) {
+				continue;
+			}
+			$relative = '' === $prefix ? $name : $prefix . '/' . $name;
+			$type     = (string) ( $entry['type'] ?? '' );
+
+			if ( 'file' === $type ) {
+				$files[ $relative ] = (int) ( $entry['size'] ?? 0 );
+			} elseif ( 'dir' === $type && $depth > 0 ) {
+				$result = self::collect_files( $client, $root, $relative, $depth - 1, $files );
+				if ( is_wp_error( $result ) ) {
+					return $result;
+				}
 			}
 		}
 
-		return $files;
+		return true;
 	}
 
 	/**
