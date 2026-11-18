@@ -397,6 +397,13 @@ final class Import_Runner {
 			return $result->get_error_message();
 		}
 
+		Featured_Image_Importer::apply_alt_caption(
+			(int) $result,
+			(string) ( $metadata['image_alt'] ?? '' ),
+			(string) ( $metadata['image_caption'] ?? '' ),
+			(string) get_the_title( $post_id )
+		);
+
 		return '';
 	}
 

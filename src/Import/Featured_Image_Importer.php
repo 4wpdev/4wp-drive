@@ -128,6 +128,38 @@ final class Featured_Image_Importer {
 	}
 
 	/**
+	 * Write alt text and caption on an imported image.
+	 *
+	 * Alt falls back to the post title, so a featured image is never left without alt text.
+	 * An empty caption leaves the existing caption untouched.
+	 *
+	 * @param int    $attachment_id Attachment id.
+	 * @param string $alt           Alt text from the document ("image_alt").
+	 * @param string $caption       Caption from the document ("image_caption").
+	 * @param string $fallback_alt  Used when $alt is empty (usually the post title).
+	 */
+	public static function apply_alt_caption( int $attachment_id, string $alt, string $caption, string $fallback_alt = '' ): void {
+		if ( $attachment_id <= 0 ) {
+			return;
+		}
+
+		$alt = trim( '' !== trim( $alt ) ? $alt : $fallback_alt );
+		if ( '' !== $alt ) {
+			update_post_meta( $attachment_id, '_wp_attachment_image_alt', sanitize_text_field( $alt ) );
+		}
+
+		$caption = trim( $caption );
+		if ( '' !== $caption ) {
+			wp_update_post(
+				array(
+					'ID'           => $attachment_id,
+					'post_excerpt' => sanitize_text_field( $caption ),
+				)
+			);
+		}
+	}
+
+	/**
 	 * Build media filename: image-{slug}.{ext}
 	 *
 	 * @param string $slug      Post slug.

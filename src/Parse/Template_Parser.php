@@ -226,6 +226,8 @@ final class Template_Parser {
 			'tags'       => $tags,
 			'taxonomies' => $meta['taxonomies'],
 			'meta'       => $meta['meta'],
+			'image_alt'     => (string) ( $meta['image_alt'] ?? '' ),
+			'image_caption' => (string) ( $meta['image_caption'] ?? '' ),
 			'body'       => $body,
 			'body_html'  => $body_html,
 		);
@@ -292,6 +294,8 @@ final class Template_Parser {
 		$map         = Wrap_Capability_Registry::MAP_ARTICLE;
 		$taxonomies  = array();
 		$meta        = array();
+		$image_alt   = '';
+		$image_cap   = '';
 		$label_index = $this->build_label_index();
 
 		foreach ( $this->header_lines( $header ) as $line ) {
@@ -302,6 +306,17 @@ final class Template_Parser {
 
 			list( $raw_key, $value ) = array_map( 'trim', explode( ':', $line, 2 ) );
 			$key                     = strtolower( $raw_key );
+
+			// Featured image alt text and caption (front-matter "image_alt:" / "image_caption:").
+			$image_key = str_replace( array( ' ', '-' ), '_', $key );
+			if ( 'image_alt' === $image_key ) {
+				$image_alt = self::unquote( $value );
+				continue;
+			}
+			if ( 'image_caption' === $image_key ) {
+				$image_cap = self::unquote( $value );
+				continue;
+			}
 
 			if ( ! isset( $label_index[ $key ] ) ) {
 				continue;
@@ -354,7 +369,21 @@ final class Template_Parser {
 			'map'        => $map,
 			'taxonomies' => $taxonomies,
 			'meta'       => $meta,
+			'image_alt'     => $image_alt,
+			'image_caption' => $image_cap,
 		);
+	}
+
+	/**
+	 * Strip one pair of wrapping quotes from a front-matter value.
+	 */
+	private static function unquote( string $value ): string {
+		$value = trim( $value );
+		if ( strlen( $value ) >= 2 && ( ( '"' === $value[0] && '"' === substr( $value, -1 ) ) || ( "'" === $value[0] && "'" === substr( $value, -1 ) ) ) ) {
+			$value = substr( $value, 1, -1 );
+		}
+
+		return trim( $value );
 	}
 
 	/**
