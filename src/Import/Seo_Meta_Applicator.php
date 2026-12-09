@@ -35,6 +35,8 @@ final class Seo_Meta_Applicator {
 			$this->apply_yoast( $post_id, $meta );
 		}
 
+		$this->apply_registered( $post_id, $meta );
+
 		/**
 		 * Fires after built-in SEO handlers run.
 		 *
@@ -105,6 +107,23 @@ final class Seo_Meta_Applicator {
 				continue;
 			}
 			update_post_meta( $post_id, $target, $meta[ $meta_key ] );
+		}
+	}
+
+	/**
+	 * Header fields other plugins register (forwp_drive_import_meta_fields), e.g. "Level (Video)",
+	 * "Course (Video)": written as post meta. Yoast keys are handled above.
+	 *
+	 * @param int                   $post_id Post id.
+	 * @param array<string, string> $meta    Meta map.
+	 */
+	private function apply_registered( int $post_id, array $meta ): void {
+		foreach ( self::get_available_fields() as $field ) {
+			$meta_key = (string) ( $field['meta_key'] ?? '' );
+			if ( '' === $meta_key || 0 === strpos( $meta_key, '_yoast_wpseo_' ) || ! isset( $meta[ $meta_key ] ) || '' === $meta[ $meta_key ] ) {
+				continue;
+			}
+			update_post_meta( $post_id, $meta_key, $meta[ $meta_key ] );
 		}
 	}
 
