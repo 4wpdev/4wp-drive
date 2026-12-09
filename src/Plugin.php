@@ -73,6 +73,8 @@ final class Plugin {
 
 		if ( defined( 'WP_CLI' ) && WP_CLI && class_exists( '\WP_CLI' ) ) {
 			\WP_CLI::add_command( 'forwp-drive sync', array( 'ForWP\\Drive\\Cli\\Sync_Command', 'sync' ) );
+			\WP_CLI::add_command( 'forwp-drive list', array( 'ForWP\\Drive\\Cli\\Import_Command', 'list_documents' ) );
+			\WP_CLI::add_command( 'forwp-drive import', array( 'ForWP\\Drive\\Cli\\Import_Command', 'import' ) );
 		}
 	}
 }
