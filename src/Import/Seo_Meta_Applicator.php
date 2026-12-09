@@ -65,6 +65,12 @@ final class Seo_Meta_Applicator {
 				'meta_key' => '_yoast_wpseo_metadesc',
 				'label'    => __( 'SEO Description (Yoast)', '4wp-drive' ),
 			);
+			$fields[] = array(
+				'slug'     => 'yoast_focus_keyphrase',
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Post meta key label for import mapping.
+				'meta_key' => '_yoast_wpseo_focuskw',
+				'label'    => 'Focus keyphrase',
+			);
 		}
 
 		/**
@@ -100,6 +106,7 @@ final class Seo_Meta_Applicator {
 		$map = array(
 			'_yoast_wpseo_title'    => '_yoast_wpseo_title',
 			'_yoast_wpseo_metadesc' => '_yoast_wpseo_metadesc',
+			'_yoast_wpseo_focuskw'  => '_yoast_wpseo_focuskw',
 		);
 
 		foreach ( $map as $meta_key => $target ) {
