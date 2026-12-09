@@ -52,7 +52,7 @@ final class Pattern_Preset_Registry {
 					'label'                => __( '4WP FAQ', '4wp-drive' ),
 					'description'          => __( 'H2 section + H3 questions → forwp/faq accordion.', '4wp-drive' ),
 					'template'             => Block_Template_Registry::TEMPLATE_4WP_FAQ,
-					'section_headings'     => 'FAQ, Frequently Asked Questions',
+					'section_headings'     => 'FAQ, Frequently Asked Questions, Key Takeaways',
 					'keep_section_heading' => false,
 					'default_enabled'      => false,
 					'doc_hint'             => __( 'Heading 2 = FAQ · Heading 3 = question · Normal text = answer.', '4wp-drive' ),
