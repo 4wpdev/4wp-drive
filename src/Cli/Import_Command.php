@@ -94,6 +94,9 @@ final class Import_Command {
 	 * [--post-type=<type>]
 	 * : Post type for documents that were never imported.
 	 *
+	 * [--target=<post_id>]
+	 * : Update this post instead of the one the document was imported to (one path only).
+	 *
 	 * [--dry-run]
 	 * : Show what would be imported.
 	 *
@@ -120,8 +123,13 @@ final class Import_Command {
 		$repo   = new Document_Repository();
 		$dry    = ! empty( $assoc_args['dry-run'] );
 		$ptype  = sanitize_key( (string) ( $assoc_args['post-type'] ?? '' ) );
+		$target = absint( $assoc_args['target'] ?? 0 );
 		$failed = 0;
 		$done   = 0;
+
+		if ( $target > 0 && ( 1 !== count( $args ) || ! get_post( $target ) ) ) {
+			WP_CLI::error( '--target needs one path and an existing post.' );
+		}
 
 		foreach ( $args as $path ) {
 			$rows = self::originals_for( (string) $path, $repo );
@@ -131,9 +139,13 @@ final class Import_Command {
 				continue;
 			}
 
+			if ( $target > 0 && count( $rows ) > 1 ) {
+				WP_CLI::error( '--target: the path matches more than one document.' );
+			}
+
 			foreach ( $rows as $row ) {
 				$label   = self::path_of( (string) $row->file_id );
-				$post_id = (int) $row->wp_post_id;
+				$post_id = $target > 0 ? $target : (int) $row->wp_post_id;
 				$exists  = $post_id > 0 && get_post( $post_id );
 
 				if ( ! Document_Status::can_import( (string) $row->status ) ) {
@@ -149,6 +161,12 @@ final class Import_Command {
 						'post_type'      => (string) get_post_type( $post_id ),
 					)
 					: array( 'mode' => 'create', 'post_type' => $ptype );
+
+				if ( $exists && 'trash' === get_post_status( $post_id ) ) {
+					WP_CLI::warning( sprintf( '%s: post #%d is in the trash. Use --target=<post_id>.', $label, $post_id ) );
+					++$failed;
+					continue;
+				}
 
 				if ( ! $exists && '' === $ptype ) {
 					WP_CLI::log( sprintf( 'skip   %s (never imported; --post-type creates it)', $label ) );

@@ -75,6 +75,7 @@ final class Plugin {
 			\WP_CLI::add_command( 'forwp-drive sync', array( 'ForWP\\Drive\\Cli\\Sync_Command', 'sync' ) );
 			\WP_CLI::add_command( 'forwp-drive list', array( 'ForWP\\Drive\\Cli\\Import_Command', 'list_documents' ) );
 			\WP_CLI::add_command( 'forwp-drive import', array( 'ForWP\\Drive\\Cli\\Import_Command', 'import' ) );
+			\WP_CLI::add_command( 'forwp-drive category', array( 'ForWP\\Drive\\Cli\\Category_Command', 'import' ) );
 		}
 	}
 }

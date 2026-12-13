@@ -12,6 +12,7 @@ use ForWP\Drive\Api\GitHub_Client;
 use ForWP\Drive\Contracts\Storage_Source_Interface;
 use ForWP\Drive\Database\Document_Repository;
 use ForWP\Drive\Documents\Document_Status;
+use ForWP\Drive\Import\Category_Importer;
 use ForWP\Drive\Import\Featured_Image_Chooser;
 use ForWP\Drive\Import\Importable_Document;
 use ForWP\Drive\Import\Markdown_Content;
@@ -676,7 +677,8 @@ final class GitHub_Source implements Storage_Source_Interface {
 				continue;
 			}
 
-			if ( Importable_Document::is_article( $kind ) ) {
+			// category.md is the category landing (wp forwp-drive category), not an article.
+			if ( Importable_Document::is_article( $kind ) && ! Category_Importer::is_category_file( $name ) ) {
 				$article_rows[] = $row;
 			}
 		}
