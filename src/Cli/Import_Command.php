@@ -18,6 +18,7 @@ use ForWP\Drive\Import\Import_Runner;
 use ForWP\Drive\Package\Package_Manifest;
 use ForWP\Drive\Sync\Incoming_Scanner;
 use WP_CLI;
+use WP_Error;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -178,6 +179,13 @@ final class Import_Command {
 					continue;
 				}
 
+				$fresh = self::refresh( $row, $repo );
+				if ( is_wp_error( $fresh ) ) {
+					WP_CLI::warning( sprintf( '%s: %s', $label, $fresh->get_error_message() ) );
+					++$failed;
+					continue;
+				}
+
 				$result = ( new Import_Runner( $repo ) )->import( (int) $row->id, $options );
 				if ( is_wp_error( $result ) ) {
 					WP_CLI::warning( sprintf( '%s: %s', $label, $result->get_error_message() ) );
@@ -193,6 +201,36 @@ final class Import_Command {
 			WP_CLI::error( sprintf( '%d imported, %d failed.', $done, $failed ) );
 		}
 		WP_CLI::success( $dry ? 'Dry run.' : sprintf( '%d imported.', $done ) );
+	}
+
+	/**
+	 * The hub scan skips imported packages, so their stored text is the one of the last import:
+	 * read the package again before updating the post.
+	 *
+	 * @param object              $row  Document row.
+	 * @param Document_Repository $repo Repository.
+	 * @return true|WP_Error
+	 */
+	private static function refresh( $row, Document_Repository $repo ) {
+		$meta = $repo->decode_metadata( $row );
+		if ( Document_Status::IMPORTED !== (string) $row->status || ! Package_Manifest::is_in_progress( $meta ) ) {
+			return true;
+		}
+
+		$error  = new WP_Error( 'forwp_drive_refresh', 'could not read the current files from the hub, nothing imported.' );
+		$result = ( new Incoming_Scanner( $repo ) )->requeue_package_path( (string) $row->source, (string) ( $meta['package_folder_id'] ?? '' ) );
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+		if ( ! is_array( $result ) ) {
+			return $error;
+		}
+
+		$current = $repo->find( (int) $row->id );
+		$meta    = $current ? $repo->decode_metadata( $current ) : array();
+		$text    = trim( (string) ( $meta['body'] ?? '' ) . wp_strip_all_tags( (string) ( $meta['body_html'] ?? '' ) ) );
+
+		return '' !== (string) ( $meta['scan_error'] ?? '' ) || '' === $text ? $error : true;
 	}
 
 	/**
