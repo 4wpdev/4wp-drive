@@ -102,8 +102,12 @@ final class Package_Image_Importer {
 			);
 
 			if ( is_wp_error( $result ) ) {
-				$warnings[] = $result->get_error_message();
-				continue;
+				$warnings[] = (string) $file['name'] . ': ' . $result->get_error_message();
+				// A failed download must not take the media off the page.
+				$result = Media_Reuse::previous( (string) $file['name'], $post_id );
+				if ( $result <= 0 ) {
+					continue;
+				}
 			}
 
 			$url = wp_get_attachment_url( (int) $result );

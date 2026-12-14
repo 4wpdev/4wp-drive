@@ -92,6 +92,15 @@ final class Featured_Image_Importer {
 			? self::build_filename( $slug, $file_name )
 			: self::build_content_filename( $slug, $file_name );
 
+		$existing = Media_Reuse::find( $binary, $filename, $post_id );
+		if ( $existing > 0 ) {
+			if ( $set_featured ) {
+				set_post_thumbnail( $post_id, $existing );
+			}
+
+			return $existing;
+		}
+
 		$upload = wp_upload_bits( $filename, null, $binary );
 		if ( ! empty( $upload['error'] ) ) {
 			return new WP_Error( 'forwp_drive_upload_failed', (string) $upload['error'] );
@@ -112,6 +121,8 @@ final class Featured_Image_Importer {
 				? $attachment_id
 				: new WP_Error( 'forwp_drive_attachment_failed', __( 'Could not create media attachment.', '4wp-drive' ) );
 		}
+
+		Media_Reuse::remember( (int) $attachment_id, $binary );
 
 		require_once ABSPATH . 'wp-admin/includes/image.php';
 

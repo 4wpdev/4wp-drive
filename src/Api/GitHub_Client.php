@@ -96,17 +96,43 @@ final class GitHub_Client {
 			return $decoded;
 		}
 
-		$url = (string) ( $res['download_url'] ?? '' );
-		if ( '' !== $url ) {
-			$raw = wp_remote_get( $url, array( 'timeout' => 30 ) );
-			if ( is_wp_error( $raw ) ) {
-				return $raw;
-			}
+		// Over 1 MB the API sends no content. Its download_url is not used: it expires, and a cached answer (ETag) keeps the old one.
+		return '' !== $content ? $content : $this->download( $path );
+	}
 
-			return (string) wp_remote_retrieve_body( $raw );
+	/**
+	 * Raw bytes of a file (up to 100 MB), never cached.
+	 *
+	 * @param string $path Repo path.
+	 * @return string|WP_Error
+	 */
+	private function download( string $path ) {
+		$response = wp_remote_get(
+			self::API . $this->contents_path( $path ),
+			array(
+				'timeout' => 120,
+				'headers' => array(
+					'Authorization' => 'Bearer ' . GitHub_Settings::get_token(),
+					'Accept'        => 'application/vnd.github.raw+json',
+					'User-Agent'    => '4wp-drive',
+				),
+			)
+		);
+		if ( is_wp_error( $response ) ) {
+			return $response;
 		}
 
-		return $content;
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		if ( 200 !== $code ) {
+			return new WP_Error(
+				'forwp_drive_github_download',
+				/* translators: 1: file path, 2: HTTP status code. */
+				sprintf( __( 'GitHub did not return the file %1$s (HTTP %2$d).', '4wp-drive' ), $path, $code ),
+				array( 'status' => $code )
+			);
+		}
+
+		return (string) wp_remote_retrieve_body( $response );
 	}
 
 	/**
