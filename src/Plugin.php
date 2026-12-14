@@ -9,6 +9,7 @@ namespace ForWP\Drive;
 
 use ForWP\Drive\Abilities\Drive_Abilities;
 use ForWP\Drive\Admin\Admin_Menu;
+use ForWP\Drive\Admin\Reimport_Panel;
 use ForWP\Drive\Admin\Setup_Dashboard_Widget;
 use ForWP\Drive\Auth\Google_OAuth;
 use ForWP\Drive\Database\Schema;
@@ -16,6 +17,7 @@ use ForWP\Drive\Patterns\Pattern_Post_Type;
 use ForWP\Drive\Rest\Rest_Documents;
 use ForWP\Drive\Rest\Rest_Oauth;
 use ForWP\Drive\Rest\Rest_Patterns;
+use ForWP\Drive\Rest\Rest_Reimport;
 use ForWP\Drive\Rest\Rest_Settings;
 use ForWP\Drive\Notifications\Admin_Notifier;
 use ForWP\Drive\Package\Package_Store;
@@ -60,6 +62,7 @@ final class Plugin {
 		Schema::maybe_upgrade();
 		Admin_Menu::instance()->boot();
 		Setup_Dashboard_Widget::boot();
+		Reimport_Panel::boot();
 		Admin_Notifier::boot();
 		Google_OAuth::instance()->boot();
 		Sync_Scheduler::boot();
@@ -68,6 +71,7 @@ final class Plugin {
 		Rest_Settings::register();
 		Rest_Patterns::register();
 		Rest_Documents::register();
+		Rest_Reimport::register();
 		Rest_Oauth::register();
 		Drive_Abilities::boot();
 

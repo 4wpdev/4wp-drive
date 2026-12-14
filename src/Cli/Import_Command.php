@@ -15,6 +15,7 @@ use ForWP\Drive\Database\Document_Repository;
 use ForWP\Drive\Database\Schema;
 use ForWP\Drive\Documents\Document_Status;
 use ForWP\Drive\Import\Import_Runner;
+use ForWP\Drive\Import\Reimporter;
 use ForWP\Drive\Import\Seo_Meta_Applicator;
 use ForWP\Drive\Package\Package_Manifest;
 use ForWP\Drive\Sync\Incoming_Scanner;
@@ -248,20 +249,9 @@ final class Import_Command {
 			return true;
 		}
 
-		$error  = new WP_Error( 'forwp_drive_refresh', 'could not read the current files from the hub, nothing imported.' );
-		$result = ( new Incoming_Scanner( $repo ) )->requeue_package_path( (string) $row->source, (string) ( $meta['package_folder_id'] ?? '' ) );
-		if ( is_wp_error( $result ) ) {
-			return $result;
-		}
-		if ( ! is_array( $result ) ) {
-			return $error;
-		}
+		$result = ( new Reimporter( $repo ) )->read_package( (string) $row->source, (string) ( $meta['package_folder_id'] ?? '' ) );
 
-		$current = $repo->find( (int) $row->id );
-		$meta    = $current ? $repo->decode_metadata( $current ) : array();
-		$text    = trim( (string) ( $meta['body'] ?? '' ) . wp_strip_all_tags( (string) ( $meta['body_html'] ?? '' ) ) );
-
-		return '' !== (string) ( $meta['scan_error'] ?? '' ) || '' === $text ? $error : true;
+		return is_wp_error( $result ) ? $result : true;
 	}
 
 	/**
