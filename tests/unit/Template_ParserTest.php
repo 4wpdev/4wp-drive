@@ -41,6 +41,32 @@ class Template_ParserTest extends TestCase {
 	}
 
 	/**
+	 * "Source URL:" in a file fills the field "Source URL (Video)".
+	 *
+	 * @return void
+	 */
+	public function test_label_note_in_brackets_is_optional(): void {
+		$fields = array(
+			array(
+				'label' => 'Title',
+				'key'   => 'title',
+				'type'  => 'core',
+				'field' => 'title',
+			),
+			array(
+				'label'    => 'SEO Title (Yoast)',
+				'key'      => 'yoast_seo_title',
+				'type'     => 'meta',
+				'meta_key' => '_yoast_wpseo_title',
+			),
+		);
+		$mark   = Template_Separator::mark();
+		$result = $this->parser_with_fields( $fields )->parse( "Title: Hello\nSEO Title: Hello SEO\n\n{$mark}\n\nText." );
+
+		$this->assertSame( 'Hello SEO', $result['meta']['_yoast_wpseo_title'] ?? '' );
+	}
+
+	/**
 	 * @return void
 	 */
 	public function test_parses_front_matter_and_body(): void {

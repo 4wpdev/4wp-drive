@@ -467,6 +467,14 @@ final class Template_Parser {
 			}
 		}
 
+		// "Source URL:" in a file is the field "Source URL (Video)": the note in brackets is optional.
+		foreach ( $index as $label => $field ) {
+			$short = trim( (string) preg_replace( '/\s*\([^()]*\)$/', '', $label ) );
+			if ( '' !== $short && ! isset( $index[ $short ] ) ) {
+				$index[ $short ] = $field;
+			}
+		}
+
 		if ( isset( $index['slug'] ) ) {
 			$index['alias'] = $index['slug'];
 		}

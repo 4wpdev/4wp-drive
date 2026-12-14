@@ -15,6 +15,7 @@ use ForWP\Drive\Database\Document_Repository;
 use ForWP\Drive\Database\Schema;
 use ForWP\Drive\Documents\Document_Status;
 use ForWP\Drive\Import\Import_Runner;
+use ForWP\Drive\Import\Seo_Meta_Applicator;
 use ForWP\Drive\Package\Package_Manifest;
 use ForWP\Drive\Sync\Incoming_Scanner;
 use WP_CLI;
@@ -98,12 +99,17 @@ final class Import_Command {
 	 * [--target=<post_id>]
 	 * : Update this post instead of the one the document was imported to (one path only).
 	 *
+	 * [--fields-only]
+	 * : Fill only the empty header fields (SEO title and description, focus keyphrase, source URL…) of imported posts.
+	 * Values set on the site, title, content, media and platforms stay as they are.
+	 *
 	 * [--dry-run]
 	 * : Show what would be imported.
 	 *
 	 * ## EXAMPLES
 	 *
 	 *     wp forwp-drive import "Videos/WC*" --sync --user=admin
+	 *     wp forwp-drive import "Videos/*" --fields-only --user=admin
 	 *
 	 * @param array<int, string>   $args       Hub paths.
 	 * @param array<string, mixed> $assoc_args Associative args.
@@ -125,6 +131,7 @@ final class Import_Command {
 		$dry    = ! empty( $assoc_args['dry-run'] );
 		$ptype  = sanitize_key( (string) ( $assoc_args['post-type'] ?? '' ) );
 		$target = absint( $assoc_args['target'] ?? 0 );
+		$fields = ! empty( $assoc_args['fields-only'] );
 		$failed = 0;
 		$done   = 0;
 
@@ -169,6 +176,11 @@ final class Import_Command {
 					continue;
 				}
 
+				if ( ! $exists && $fields ) {
+					WP_CLI::log( sprintf( 'skip   %s (never imported)', $label ) );
+					continue;
+				}
+
 				if ( ! $exists && '' === $ptype ) {
 					WP_CLI::log( sprintf( 'skip   %s (never imported; --post-type creates it)', $label ) );
 					continue;
@@ -183,6 +195,25 @@ final class Import_Command {
 				if ( is_wp_error( $fresh ) ) {
 					WP_CLI::warning( sprintf( '%s: %s', $label, $fresh->get_error_message() ) );
 					++$failed;
+					continue;
+				}
+
+				if ( $fields ) {
+					if ( ! current_user_can( 'edit_post', $post_id ) ) {
+						WP_CLI::warning( sprintf( '%s: no permission to edit #%d.', $label, $post_id ) );
+						++$failed;
+						continue;
+					}
+					$current = $repo->find( (int) $row->id );
+					$header  = $current ? ( $repo->decode_metadata( $current )['meta'] ?? array() ) : array();
+					$header  = array_filter(
+						is_array( $header ) ? $header : array(),
+						static fn( $value, $key ): bool => '' !== (string) $value && '' === trim( (string) get_post_meta( $post_id, (string) $key, true ) ),
+						ARRAY_FILTER_USE_BOTH
+					);
+					( new Seo_Meta_Applicator() )->apply( $post_id, $header );
+					++$done;
+					WP_CLI::log( sprintf( 'fields %s → #%d: %s', $label, $post_id, $header ? implode( ', ', array_keys( $header ) ) : 'nothing to fill' ) );
 					continue;
 				}
 
