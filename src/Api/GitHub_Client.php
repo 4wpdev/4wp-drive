@@ -32,6 +32,86 @@ final class GitHub_Client {
 	private static $failures = 0;
 
 	/**
+	 * Files of one commit (path => blob sha); null = every call goes to the API.
+	 *
+	 * @var array<string, string>|null
+	 */
+	private $snapshot = null;
+
+	/**
+	 * Folder listings of the snapshot.
+	 *
+	 * @var array<string, array<int, array<string, string>>>
+	 */
+	private $snapshot_dirs = array();
+
+	/**
+	 * File texts read in advance (blob sha => text).
+	 *
+	 * @var array<string, string>
+	 */
+	private $snapshot_texts = array();
+
+	/**
+	 * Answer listings from a commit file list instead of one request per folder.
+	 *
+	 * @param array<string, string> $files See tree_files().
+	 */
+	public function use_snapshot( array $files ): void {
+		$dirs = array( '' => array() );
+		foreach ( array_keys( $files ) as $path ) {
+			$path = (string) $path;
+			$type = 'file';
+			while ( '' !== $path ) {
+				$parent = false === strpos( $path, '/' ) ? '' : dirname( $path );
+				if ( isset( $dirs[ $parent ][ $path ] ) ) {
+					break;
+				}
+				$dirs[ $parent ][ $path ] = array(
+					'type' => $type,
+					'path' => $path,
+					'name' => basename( $path ),
+				);
+				$path                     = $parent;
+				$type                     = 'dir';
+			}
+		}
+
+		$this->snapshot      = $files;
+		$this->snapshot_dirs = array_map(
+			static function ( array $rows ): array {
+				ksort( $rows, SORT_STRING );
+
+				return array_values( $rows );
+			},
+			$dirs
+		);
+	}
+
+	/**
+	 * Read several files of the snapshot in batches. A file that could not be read here is read on demand.
+	 *
+	 * @param array<int, string> $paths Repo paths.
+	 */
+	public function preload( array $paths ): void {
+		$shas = array();
+		foreach ( $paths as $path ) {
+			$sha = $this->snapshot[ $path ] ?? '';
+			if ( '' !== $sha && ! isset( $this->snapshot_texts[ $sha ] ) ) {
+				$shas[ $sha ] = $sha;
+			}
+		}
+
+		foreach ( array_chunk( array_values( $shas ), 50 ) as $batch ) {
+			$texts = $this->blob_texts( $batch );
+			if ( is_wp_error( $texts ) ) {
+				return;
+			}
+			$this->snapshot_texts += $texts;
+		}
+	}
+
+	/**
 	 * Count of failed requests so far in this run.
 	 */
 	public static function failures(): int {
@@ -56,11 +136,89 @@ final class GitHub_Client {
 	}
 
 	/**
+	 * Every file of a commit in one request.
+	 *
+	 * @param string $sha Commit sha.
+	 * @return array<string, string>|WP_Error Repo path => blob sha.
+	 */
+	public function tree_files( string $sha ) {
+		$cfg = GitHub_Settings::get_public();
+		$res = $this->request( 'GET', '/repos/' . rawurlencode( $cfg['owner'] ) . '/' . rawurlencode( $cfg['repo'] ) . '/git/trees/' . rawurlencode( $sha ) . '?recursive=1' );
+		if ( is_wp_error( $res ) ) {
+			return $res;
+		}
+		if ( ! empty( $res['truncated'] ) || ! is_array( $res['tree'] ?? null ) ) {
+			return new WP_Error( 'forwp_drive_github_tree', __( 'GitHub did not return the full file list of the repository.', '4wp-drive' ) );
+		}
+
+		$files = array();
+		foreach ( $res['tree'] as $entry ) {
+			if ( 'blob' === ( $entry['type'] ?? '' ) ) {
+				$files[ (string) $entry['path'] ] = (string) $entry['sha'];
+			}
+		}
+
+		return $files;
+	}
+
+	/**
+	 * Text of several small files in one GraphQL request.
+	 *
+	 * @param array<int, string> $shas Blob shas.
+	 * @return array<string, string>|WP_Error Blob sha => text, without binary and truncated files.
+	 */
+	public function blob_texts( array $shas ) {
+		$cfg    = GitHub_Settings::get_public();
+		$fields = '';
+		foreach ( array_values( $shas ) as $i => $sha ) {
+			if ( ! preg_match( '/^[0-9a-f]{40,64}$/', $sha ) ) {
+				return new WP_Error( 'forwp_drive_github_blob', __( 'Could not read files from GitHub.', '4wp-drive' ) );
+			}
+			$fields .= sprintf( ' b%1$d: object(oid: "%2$s") { ... on Blob { text isTruncated isBinary } }', $i, $sha );
+		}
+
+		$res = $this->request(
+			'POST',
+			'/graphql',
+			array(
+				'query'     => 'query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {' . $fields . ' } }',
+				'variables' => array(
+					'owner' => $cfg['owner'],
+					'name'  => $cfg['repo'],
+				),
+			)
+		);
+		if ( is_wp_error( $res ) ) {
+			return $res;
+		}
+
+		$blobs = $res['data']['repository'] ?? null;
+		$texts = array();
+		foreach ( array_values( $shas ) as $i => $sha ) {
+			if ( ! is_array( $blobs ) || ! isset( $blobs[ 'b' . $i ] ) ) {
+				$message = (string) ( $res['errors'][0]['message'] ?? '' );
+
+				return new WP_Error( 'forwp_drive_github_blob', '' !== $message ? $message : __( 'Could not read files from GitHub.', '4wp-drive' ) );
+			}
+			$blob = $blobs[ 'b' . $i ];
+			if ( empty( $blob['isTruncated'] ) && empty( $blob['isBinary'] ) && is_string( $blob['text'] ?? null ) ) {
+				$texts[ $sha ] = $blob['text'];
+			}
+		}
+
+		return $texts;
+	}
+
+	/**
 	 * @return array<int, array<string, mixed>>|WP_Error
 	 */
 	public function list_path( string $path ) {
 		$path = trim( $path, '/' );
-		$res  = $this->request( 'GET', $this->contents_path( $path ) );
+		if ( null !== $this->snapshot && ! isset( $this->snapshot[ $path ] ) ) {
+			return $this->snapshot_dirs[ $path ] ?? self::not_in_repository( $path );
+		}
+
+		$res = $this->request( 'GET', $this->contents_path( $path ) );
 		if ( is_wp_error( $res ) ) {
 			return $res;
 		}
@@ -76,6 +234,17 @@ final class GitHub_Client {
 	 * @return string|WP_Error File contents (decoded).
 	 */
 	public function get_file_contents( string $path ) {
+		if ( null !== $this->snapshot ) {
+			$path = trim( $path, '/' );
+			$sha  = $this->snapshot[ $path ] ?? '';
+			if ( '' === $sha ) {
+				return self::not_in_repository( $path );
+			}
+			if ( isset( $this->snapshot_texts[ $sha ] ) ) {
+				return $this->snapshot_texts[ $sha ];
+			}
+		}
+
 		$res = $this->request( 'GET', $this->contents_path( $path ) );
 		if ( is_wp_error( $res ) ) {
 			return $res;
@@ -231,6 +400,20 @@ final class GitHub_Client {
 		);
 
 		return is_wp_error( $delete ) ? $delete : true;
+	}
+
+	/**
+	 * The commit has no such path. Not a failed request: the answer is final for this commit.
+	 *
+	 * @param string $path Repo path.
+	 */
+	private static function not_in_repository( string $path ): WP_Error {
+		return new WP_Error(
+			'forwp_drive_github_missing',
+			/* translators: %s: file path in the repository. */
+			sprintf( __( 'The repository has no file %s.', '4wp-drive' ), $path ),
+			array( 'status' => 404 )
+		);
 	}
 
 	private function contents_path( string $path, bool $with_ref = true ): string {

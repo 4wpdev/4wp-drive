@@ -268,7 +268,10 @@ final class GitHub_Source implements Storage_Source_Interface {
 		}
 
 		$failures = GitHub_Client::failures();
-		$results  = $this->scan_incoming_walk( $client, $cfg );
+		if ( ! is_wp_error( $head ) ) {
+			$this->load_snapshot( $client, $head );
+		}
+		$results = $this->scan_incoming_walk( $client, $cfg );
 		if ( ! is_wp_error( $results ) && ! is_wp_error( $head ) && GitHub_Client::failures() === $failures ) {
 			set_transient(
 				$scan_key,
@@ -281,6 +284,70 @@ final class GitHub_Source implements Storage_Source_Interface {
 		}
 
 		return $results;
+	}
+
+	/**
+	 * Read the file list and the texts the walk needs in a few requests.
+	 * Without it (very large repository, API error) the walk asks for every folder and file.
+	 *
+	 * @param GitHub_Client $client API client.
+	 * @param string        $head   Head commit.
+	 */
+	private function load_snapshot( GitHub_Client $client, string $head ): void {
+		$files = $client->tree_files( $head );
+		if ( is_wp_error( $files ) ) {
+			return;
+		}
+		$client->use_snapshot( $files );
+
+		$manifests = array();
+		$articles  = array();
+		foreach ( array_keys( $files ) as $path ) {
+			$path = (string) $path;
+			$name = basename( $path );
+			$dir  = dirname( $path );
+			if ( Package_Manifest::is_manifest_name( $name ) ) {
+				$manifests[ $dir ] = $path;
+			} elseif ( Importable_Document::is_article( Importable_Document::kind( '', $name ) ) && ! Category_Importer::is_category_file( $name ) ) {
+				$articles[ $dir ][] = array(
+					'name'     => $name,
+					'mimeType' => '',
+					'path'     => $path,
+				);
+			}
+		}
+		$client->preload( array_values( $manifests ) );
+
+		// The file the walk will open in each folder: the package original or the default article.
+		$wanted = array();
+		foreach ( $manifests as $dir => $path ) {
+			$raw      = $client->get_file_contents( $path );
+			$wanted[] = $dir . '/' . Package_Manifest::from_json( is_wp_error( $raw ) ? '' : $raw )->original_file();
+		}
+		foreach ( $articles as $dir => $rows ) {
+			$picked = isset( $manifests[ $dir ] ) || self::has_manifest_above( (string) $dir, $manifests ) ? null : Importable_Document::pick_default( $rows );
+			if ( is_array( $picked ) ) {
+				$wanted[] = (string) $picked['path'];
+			}
+		}
+		$client->preload( $wanted );
+	}
+
+	/**
+	 * Whether a parent folder is a package: the walk does not go inside packages.
+	 *
+	 * @param string                $dir       Folder.
+	 * @param array<string, string> $manifests Package folders.
+	 */
+	private static function has_manifest_above( string $dir, array $manifests ): bool {
+		while ( false !== strpos( $dir, '/' ) ) {
+			$dir = dirname( $dir );
+			if ( isset( $manifests[ $dir ] ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**

@@ -7,6 +7,10 @@
 
 require_once __DIR__ . '/wp-stubs.php';
 
+if ( ! defined( 'WEEK_IN_SECONDS' ) ) {
+	define( 'WEEK_IN_SECONDS', 604800 );
+}
+
 $forwp_drive_plugin_root = dirname( __DIR__ );
 
 if ( ! defined( 'FORWP_DRIVE_PATH' ) ) {

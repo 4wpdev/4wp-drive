@@ -113,8 +113,10 @@ $summary_rows = static function ( array $summary ) use ( $tax_label ): array {
 ?>
 <div class="wrap forwp-drive-admin-shell forwp-drive-analytics-page">
 	<h1 class="forwp-drive-admin-heading">
-		<span class="forwp-drive-admin-heading__text"><?php esc_html_e( '4WP Drive — Analytics', '4wp-drive' ); ?></span>
+		<span class="forwp-drive-admin-heading__text"><?php esc_html_e( '4WP Drive — Import log', '4wp-drive' ); ?></span>
 	</h1>
+
+	<p><a href="<?php echo esc_url( admin_url( 'admin.php?page=forwp-drive-analytics' ) ); ?>">&larr; <?php esc_html_e( 'Materials', '4wp-drive' ); ?></a></p>
 
 	<p class="forwp-drive-analytics__lead">
 		<?php esc_html_e( 'Every successful import is logged here — drafts and published.', '4wp-drive' ); ?>

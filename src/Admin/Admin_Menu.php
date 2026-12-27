@@ -10,6 +10,8 @@ namespace ForWP\Drive\Admin;
 use ForWP\Drive\Blocks\Wrap_Capability_Registry;
 use ForWP\Drive\Database\Import_History_Repository;
 use ForWP\Drive\Multilingual\Language_Provider_Registry;
+use ForWP\Drive\Package\Package_Index;
+use ForWP\Drive\Package\Package_Overview;
 use ForWP\Drive\Parse\Template_Config;
 use ForWP\Drive\Patterns\Pattern_Library;
 use ForWP\Drive\Source_Registry;
@@ -172,6 +174,10 @@ final class Admin_Menu {
 			true
 		);
 
+		if ( $is_analytics ) {
+			wp_enqueue_script( 'forwp-drive-materials', FORWP_DRIVE_URL . 'assets/materials.js', array( 'forwp-drive-admin' ), FORWP_DRIVE_VERSION, true );
+		}
+
 		$rest_path = wp_parse_url( rest_url( 'forwp-drive/v1/' ), PHP_URL_PATH );
 		if ( ! is_string( $rest_path ) || '' === $rest_path ) {
 			$rest_path = '/wp-json/forwp-drive/v1/';
@@ -287,9 +293,27 @@ final class Admin_Menu {
 	 * @return void
 	 */
 	public function render_analytics(): void {
-		$repo    = new Import_History_Repository();
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only filters.
+		$view    = isset( $_GET['view'] ) ? sanitize_key( wp_unslash( $_GET['view'] ) ) : '';
+		$state   = isset( $_GET['state'] ) ? sanitize_key( wp_unslash( $_GET['state'] ) ) : '';
+		$section = isset( $_GET['section'] ) ? sanitize_text_field( wp_unslash( $_GET['section'] ) ) : '';
+		$page    = isset( $_GET['paged'] ) ? max( 1, (int) $_GET['paged'] ) : 1;
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+		if ( 'log' !== $view ) {
+			$state           = in_array( $state, Package_Overview::GROUPS, true ) ? $state : Package_Overview::GROUP_ALL;
+			$overview        = ( new Package_Index() )->rows();
+			$groups          = Package_Overview::by_group( $overview['rows'] );
+			$materials_error = $overview['error'];
+			$last_sync       = (string) ( Settings::instance()->get_last_sync()['timestamp'] ?? '' );
+			$can_sync        = current_user_can( 'manage_options' );
+
+			require FORWP_DRIVE_PATH . 'views/materials-page.php';
+			return;
+		}
+
+		$repo = new Import_History_Repository();
 		$repo->backfill_from_documents();
-		$page    = isset( $_GET['paged'] ) ? max( 1, (int) $_GET['paged'] ) : 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$per     = 40;
 		$total   = $repo->count();
 		$pages   = max( 1, (int) ceil( $total / $per ) );
